@@ -1,5 +1,4 @@
-#Requires -Version 7
-# Windows (PowerShell 7) version of health-check.sh.
+# Windows (PowerShell 5.1 or 7) version of health-check.sh.
 #   1. Outbound HTTPS (443) to workshop-essential domains.
 #   2. Local python / node / go / java setups.
 #   3. Registry access through npm, uv and go themselves.
@@ -47,9 +46,13 @@ $pass = 0; $fail = 0
 Write-Row 'DOMAIN' 'RESULT'
 Write-Row '------' '------'
 
+# Windows PowerShell 5.1: System.Net.Http isn't loaded by default and TLS 1.2 must be enabled.
+Add-Type -AssemblyName System.Net.Http
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
+
 $handler = [System.Net.Http.HttpClientHandler]::new()
 $handler.AllowAutoRedirect = $false
-$handler.DefaultProxyCredentials = [System.Net.CredentialCache]::DefaultCredentials  # corporate proxies
+try { $handler.DefaultProxyCredentials = [System.Net.CredentialCache]::DefaultCredentials } catch {}  # corporate proxies
 $client = [System.Net.Http.HttpClient]::new($handler)
 $client.Timeout = [TimeSpan]::FromSeconds(8)
 
@@ -88,7 +91,14 @@ function Invoke-Native {
   param([string]$File, [string[]]$Arguments = @(), [string]$StdIn = $null,
         [string]$Dir = $null, [int]$TimeoutSec = 30)
   $psi = [System.Diagnostics.ProcessStartInfo]::new($File)
-  foreach ($a in $Arguments) { $psi.ArgumentList.Add($a) }
+  if ($null -ne $psi.ArgumentList) {
+    foreach ($a in $Arguments) { $psi.ArgumentList.Add($a) }
+  } else {
+    # Windows PowerShell 5.1 (.NET Framework) has no ArgumentList: build a quoted string.
+    $psi.Arguments = ($Arguments | ForEach-Object {
+      if ($_ -match '[\s"]' -or $_ -eq '') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ }
+    }) -join ' '
+  }
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError  = $true
   $psi.RedirectStandardInput  = ($null -ne $StdIn)
@@ -100,7 +110,7 @@ function Invoke-Native {
   $e = $p.StandardError.ReadToEndAsync()
   if ($null -ne $StdIn) { $p.StandardInput.Write($StdIn); $p.StandardInput.Close() }
   if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-    try { $p.Kill($true) } catch {}
+    try { $p.Kill($true) } catch { try { $p.Kill() } catch {} }
     return [pscustomobject]@{ Ok = $false; Out = "timed out after ${TimeoutSec}s" }
   }
   $p.WaitForExit()

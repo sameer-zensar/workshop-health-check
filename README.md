@@ -6,7 +6,7 @@ Run this before the workshop to see if your laptop is ready. It only checks the 
 
 Run it on the same network you'll use at the workshop.
 
-**Windows** (open PowerShell 7):
+**Windows** (open PowerShell, version 5.1 or 7):
 
 ```powershell
 irm https://raw.githubusercontent.com/sameer1612/workshop-health-check/main/health-check.ps1 | iex
