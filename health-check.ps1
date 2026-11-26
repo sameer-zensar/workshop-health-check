@@ -2,7 +2,7 @@
 #   1. Outbound HTTPS (443) to workshop-essential domains.
 #   2. Local python / node / go / java setups.
 #   3. Registry access through npm, uv and go themselves.
-# Problems are reported, never thrown. Always exits 0.
+# Problems are reported, never thrown. Never calls exit (it would close the terminal under irm | iex).
 # Wildcards are tested via a representative host.
 
 $ErrorActionPreference = 'Continue'
@@ -214,4 +214,3 @@ try {
 
 Write-Host ''
 Write-Host "Tools OK: $($script:toolOk) | Missing or misconfigured: $($script:toolBad)"
-exit 0
