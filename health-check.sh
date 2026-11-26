@@ -91,6 +91,7 @@ else
 fi
 check_tool "uv" uv --version
 check_tool "uvx" uvx --version
+check_tool "specify" specify --version
 
 # Node.js
 check_tool "node" node -v

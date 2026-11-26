@@ -147,6 +147,7 @@ if (-not $py) {
 }
 Check-Tool 'uv'  'uv'  @('--version')
 Check-Tool 'uvx' 'uvx' @('--version')
+Check-Tool 'specify' 'specify' @('--version')
 
 # Node.js
 Check-Tool 'node' 'node' @('-v')
