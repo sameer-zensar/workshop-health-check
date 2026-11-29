@@ -96,6 +96,7 @@ check_tool "specify" specify --version
 # Node.js
 check_tool "node" node -v
 check_tool "npm" npm -v
+check_tool "bun" bun --version
 
 # Go (optional)
 check_tool "go (optional)" go version

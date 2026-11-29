@@ -152,6 +152,7 @@ Check-Tool 'specify' 'specify' @('--version')
 # Node.js
 Check-Tool 'node' 'node' @('-v')
 Check-Tool 'npm'  'npm'  @('-v')
+Check-Tool 'bun'  'bun'  @('--version')
 
 # Go (optional)
 Check-Tool 'go (optional)' 'go' @('version')
