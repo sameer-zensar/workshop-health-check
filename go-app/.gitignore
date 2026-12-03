@@ -1,0 +1,3 @@
+*.pdf
+/go-app
+.DS_Store
