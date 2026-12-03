@@ -9,13 +9,13 @@ Run it on the same network you'll use at the workshop.
 **Windows** (open PowerShell, version 5.1 or 7):
 
 ```powershell
-irm https://raw.githubusercontent.com/sameer1612/workshop-health-check/main/health-check.ps1 | iex
+irm https://raw.githubusercontent.com/sameer-zensar/workshop-health-check/main/health-check.ps1 | iex
 ```
 
 **Mac** (open Terminal):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sameer1612/workshop-health-check/main/health-check.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sameer-zensar/workshop-health-check/main/health-check.sh | bash
 ```
 
 ## What the results mean
