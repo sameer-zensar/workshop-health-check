@@ -1,10 +1,9 @@
+import Greeter from './Greeter.tsx'
+
 function App() {
   return (
     <main>
-      <h1>Hello, Spec Kit!</h1>
-      <p>
-        A minimal React app scaffolded with Vite and initialized with Spec Kit.
-      </p>
+      <Greeter />
     </main>
   )
 }
