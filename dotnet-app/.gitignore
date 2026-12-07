@@ -1,0 +1,4 @@
+bin/
+obj/
+*.pdf
+.DS_Store

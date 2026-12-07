@@ -1,54 +1,6 @@
 #!/usr/bin/env bash
-# Tests outbound HTTPS (443) to workshop-essential domains.
-# Wildcards are tested via a representative host.
-
-DOMAINS=(
-  # Copilot
-  github.com
-  api.github.com
-  api.githubcopilot.com
-  copilot-proxy.githubusercontent.com
-  # Spec Kit
-  pypi.org
-  files.pythonhosted.org
-  raw.githubusercontent.com
-  # VS Code extensions
-  marketplace.visualstudio.com
-  main.vscode-cdn.net
-  # Node / npm
-  registry.npmjs.org
-  # Install-time only
-  astral.sh
-  nodejs.org
-  # Likely optional (telemetry)
-  copilot-telemetry.githubusercontent.com
-  origin-tracker.githubusercontent.com
-  # Optional: Java, .NET, Go
-  repo.maven.apache.org
-  api.nuget.org
-  proxy.golang.org
-  sum.golang.org
-)
-
-pass=0; fail=0
-printf "%-45s %s\n" "DOMAIN" "RESULT"
-printf "%-45s %s\n" "------" "------"
-
-for d in "${DOMAINS[@]}"; do
-  # Any HTTP status (even 401/404) = reachable. 000 = no connection. 403 = likely proxy block.
-  code=$(curl -s -o /dev/null -m 8 -w "%{http_code}" "https://$d/")
-  if [[ "$code" == "000" ]]; then
-    status="FAIL (no connection)"; ((fail++))
-  elif [[ "$code" == "403" ]]; then
-    status="BLOCKED? (403)"; ((fail++))
-  else
-    status="OK ($code)"; ((pass++))
-  fi
-  printf "%-45s %s\n" "$d" "$status"
-done
-
-echo
-echo "Network passed: $pass | Failed: $fail"
+# Checks the local workshop toolchain, then registry access through the tools
+# themselves. Read-only: nothing is installed or changed.
 
 # ---------------------------------------------------------------------------
 # Local toolchain checks. Never abort: every problem is reported and counted.
@@ -71,7 +23,6 @@ check_tool() {
   t_ok "$label" "$v"
 }
 
-echo
 printf "%-45s %s\n" "TOOL" "RESULT"
 printf "%-45s %s\n" "----" "------"
 
@@ -125,14 +76,30 @@ else
 fi
 check_tool "mvn (optional)" mvn --version
 
+# .NET (optional): SDK 10+
+if ! command -v dotnet >/dev/null 2>&1; then
+  t_bad "dotnet (optional)" "MISSING (not on PATH)"
+else
+  dver=$(dotnet --version 2>/dev/null | head -n1)
+  dmajor=${dver%%.*}
+  if [[ ! "$dmajor" =~ ^[0-9]+$ ]]; then
+    t_bad "dotnet (optional)" "NOT CONFIGURED (dotnet found but no SDK)"
+  elif (( dmajor < 10 )); then
+    t_bad "dotnet (optional)" "TOO OLD ($dver, need 10+)"
+  else
+    t_ok "dotnet (optional)" "$dver"
+  fi
+fi
+
 # ---------------------------------------------------------------------------
 # Registry access through the tools themselves (honours their own proxy/cert
-# config, unlike the curl checks above). Read-only: nothing is installed.
+# config). Read-only: nothing is installed.
 # Skipped when the tool is missing, since that is already reported above.
 # ---------------------------------------------------------------------------
-tmo() {  # run with a 30s timeout when a timeout command exists
-  if command -v timeout >/dev/null 2>&1; then timeout 30 "$@"
-  elif command -v gtimeout >/dev/null 2>&1; then gtimeout 30 "$@"
+tmo() {  # run with a timeout (TMO_SECS, default 30s) when a timeout command exists
+  local secs=${TMO_SECS:-30}
+  if command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$secs" "$@"
   else "$@"; fi
 }
 
@@ -159,6 +126,27 @@ reg_check "go -> proxy.golang.org (optional)" go bash -c '
   d=$(mktemp -d); cd "$d" || exit 1
   GOMODCACHE="$d/mod" GOFLAGS=-modcacherw go list -m -json golang.org/x/text@latest
   r=$?; rm -rf "$d"; exit $r'
+# dotnet exits 0 even when a source is unreachable, so look for the package in
+# its JSON output instead; on failure print NuGet's error text.
+reg_check "dotnet -> NuGet (optional)" dotnet bash -c '
+  out=$(DOTNET_NOLOGO=1 dotnet package search Newtonsoft.Json --take 1 --format json 2>&1)
+  grep -q "\"id\": *\"Newtonsoft.Json\"" <<<"$out" && exit 0
+  msg=$(grep -o "\"text\": *\"[^\"]*" <<<"$out" | head -n1 | sed "s/.*\"text\": *\"//")
+  echo "${msg:-$(tail -n1 <<<"$out")}"; exit 1'
+
+# Maven: fetch one small artifact into a throwaway local repo (~/.m2 untouched).
+# Downloads ~25 MB (the dependency plugin), so it gets a longer timeout.
+TMO_SECS=90 reg_check "mvn -> Maven Central (optional)" mvn bash -c '
+  d=$(mktemp -d); cd "$d" || exit 1
+  out=$(mvn -B -q -Dmaven.repo.local="$d/repo" dependency:get -Dartifact=junit:junit:4.13.2 -Dtransitive=false 2>&1); r=$?
+  rm -rf "$d"
+  [[ $r -eq 0 ]] && exit 0
+  if grep -q "No plugin found for prefix" <<<"$out"; then
+    echo "cannot download from Maven repos (check settings.xml mirror/proxy)"
+  else
+    grep -m1 "\[ERROR\]" <<<"$out" | sed "s/^\[ERROR\] *//"
+  fi
+  exit 1'
 
 echo
 echo "Tools OK: $tool_ok | Missing or misconfigured: $tool_bad"

@@ -1,82 +1,16 @@
 # Windows (PowerShell 5.1 or 7) version of health-check.sh.
-#   1. Outbound HTTPS (443) to workshop-essential domains.
-#   2. Local python / node / go / java setups.
-#   3. Registry access through npm, uv and go themselves.
+#   1. Local python / node / go / java / .NET setups.
+#   2. Registry access through npm, uv, go, dotnet and mvn themselves.
 # Problems are reported, never thrown. Never calls exit (it would close the terminal under irm | iex).
-# Wildcards are tested via a representative host.
 
 $ErrorActionPreference = 'Continue'
-
-$Domains = @(
-  # Copilot
-  'github.com'
-  'api.github.com'
-  'api.githubcopilot.com'
-  'copilot-proxy.githubusercontent.com'
-  # Spec Kit
-  'pypi.org'
-  'files.pythonhosted.org'
-  'raw.githubusercontent.com'
-  # VS Code extensions
-  'marketplace.visualstudio.com'
-  'main.vscode-cdn.net'
-  # Node / npm
-  'registry.npmjs.org'
-  # Install-time only
-  'astral.sh'
-  'nodejs.org'
-  # Likely optional (telemetry)
-  'copilot-telemetry.githubusercontent.com'
-  'origin-tracker.githubusercontent.com'
-  # Optional: Java, .NET, Go
-  'repo.maven.apache.org'
-  'api.nuget.org'
-  'proxy.golang.org'
-  'sum.golang.org'
-)
 
 function Write-Row([string]$Left, [string]$Right) {
   Write-Host ('{0,-45} {1}' -f $Left, $Right)
 }
 
 # ---------------------------------------------------------------------------
-# 1. Network
-# ---------------------------------------------------------------------------
-$pass = 0; $fail = 0
-Write-Row 'DOMAIN' 'RESULT'
-Write-Row '------' '------'
-
-# Windows PowerShell 5.1: System.Net.Http isn't loaded by default and TLS 1.2 must be enabled.
-Add-Type -AssemblyName System.Net.Http
-try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
-
-$handler = [System.Net.Http.HttpClientHandler]::new()
-$handler.AllowAutoRedirect = $false
-try { $handler.DefaultProxyCredentials = [System.Net.CredentialCache]::DefaultCredentials } catch {}  # corporate proxies
-$client = [System.Net.Http.HttpClient]::new($handler)
-$client.Timeout = [TimeSpan]::FromSeconds(8)
-
-foreach ($d in $Domains) {
-  # Any HTTP status (even 401/404) = reachable. 0 = no connection. 403 = likely proxy block.
-  $code = 0
-  try {
-    $resp = $client.GetAsync("https://$d/").GetAwaiter().GetResult()
-    $code = [int]$resp.StatusCode
-    $resp.Dispose()
-  } catch { $code = 0 }
-
-  if ($code -eq 0)       { $status = 'FAIL (no connection)'; $fail++ }
-  elseif ($code -eq 403) { $status = 'BLOCKED? (403)';       $fail++ }
-  else                   { $status = "OK ($code)";            $pass++ }
-  Write-Row $d $status
-}
-$client.Dispose()
-
-Write-Host ''
-Write-Host "Network passed: $pass | Failed: $fail"
-
-# ---------------------------------------------------------------------------
-# 2. Local toolchain
+# 1. Local toolchain
 # ---------------------------------------------------------------------------
 $script:toolOk = 0; $script:toolBad = 0
 function T-Ok([string]$Label, [string]$Detail)  { Write-Row $Label "OK ($Detail)"; $script:toolOk++ }
@@ -128,7 +62,6 @@ function Check-Tool([string]$Label, [string]$Cmd, [string[]]$Arguments) {
   T-Ok $Label (First-Line $r.Out)
 }
 
-Write-Host ''
 Write-Row 'TOOL' 'RESULT'
 Write-Row '----' '------'
 
@@ -181,9 +114,24 @@ if (-not $env:JAVA_HOME) {
 }
 Check-Tool 'mvn (optional)' 'mvn' @('--version')
 
+# .NET (optional): SDK 10+
+$dotnet = Find-Tool 'dotnet'
+if (-not $dotnet) {
+  T-Bad 'dotnet (optional)' 'MISSING (not on PATH)'
+} else {
+  $r = Invoke-Native -File $dotnet -Arguments @('--version')
+  $line = First-Line $r.Out
+  if ($r.Ok -and $line -match '^(\d+)\.') {
+    if ([int]$Matches[1] -lt 10) { T-Bad 'dotnet (optional)' "TOO OLD ($line, need 10+)" }
+    else                         { T-Ok  'dotnet (optional)' $line }
+  } else {
+    T-Bad 'dotnet (optional)' 'NOT CONFIGURED (dotnet found but no SDK)'
+  }
+}
+
 # ---------------------------------------------------------------------------
-# 3. Registry access through the tools themselves (honours their own proxy/cert
-#    config, unlike the HTTP checks above). Read-only: nothing is installed.
+# 2. Registry access through the tools themselves (honours their own proxy/cert
+#    config). Read-only: nothing is installed.
 #    Skipped when the tool is missing (already reported above).
 # ---------------------------------------------------------------------------
 function Reg-Check([string]$Label, [string]$Cmd, [string[]]$Arguments, [string]$StdIn = $null, [string]$Dir = $null) {
@@ -212,6 +160,56 @@ try {
 } finally {
   $env:GOMODCACHE = $oldCache; $env:GOFLAGS = $oldFlags
   Remove-Item -Recurse -Force $goTmp -ErrorAction SilentlyContinue
+}
+
+# .NET: dotnet exits 0 even when a source is unreachable, so look for the package
+# in its JSON output instead; on failure show NuGet's error text.
+$dnLabel = 'dotnet -> NuGet (optional)'
+$dn = Find-Tool 'dotnet'
+if (-not $dn) {
+  Write-Row $dnLabel 'SKIPPED (dotnet not installed)'
+} else {
+  $oldLogo = $env:DOTNET_NOLOGO; $env:DOTNET_NOLOGO = '1'
+  try {
+    $r = Invoke-Native -File $dn -Arguments @('package', 'search', 'Newtonsoft.Json', '--take', '1', '--format', 'json')
+  } finally { $env:DOTNET_NOLOGO = $oldLogo }
+  if ($r.Out -match '"id":\s*"Newtonsoft\.Json"') {
+    T-Ok $dnLabel 'reachable'
+  } else {
+    if ($r.Out -match '"text":\s*"([^"]*)') { $msg = $Matches[1] }
+    else { $msg = ($r.Out -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 1) }
+    if ($msg.Length -gt 70) { $msg = $msg.Substring(0, 70) }
+    T-Bad $dnLabel "FAILED: $msg"
+  }
+}
+
+# Maven: fetch one small artifact into a throwaway local repo (~/.m2 untouched).
+# Downloads ~25 MB (the dependency plugin), so it gets a longer timeout.
+$mvnLabel = 'mvn -> Maven Central (optional)'
+$mvn = Find-Tool 'mvn'
+if (-not $mvn) {
+  Write-Row $mvnLabel 'SKIPPED (mvn not installed)'
+} else {
+  $mvnTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hc-mvn-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $mvnTmp -Force | Out-Null
+  try {
+    $r = Invoke-Native -File $mvn -Dir $mvnTmp -TimeoutSec 90 -Arguments @(
+      '-B', '-q', "-Dmaven.repo.local=$(Join-Path $mvnTmp 'repo')",
+      'dependency:get', '-Dartifact=junit:junit:4.13.2', '-Dtransitive=false')
+  } finally {
+    Remove-Item -Recurse -Force $mvnTmp -ErrorAction SilentlyContinue
+  }
+  if ($r.Ok) {
+    T-Ok $mvnLabel 'reachable'
+  } else {
+    if ($r.Out -match 'No plugin found for prefix') { $msg = 'cannot download from Maven repos (check settings.xml mirror/proxy)' }
+    else {
+      $msg = ($r.Out -split "`r?`n" | Where-Object { $_ -match '\[ERROR\]' } | Select-Object -First 1) -replace '^\[ERROR\]\s*', ''
+      if (-not $msg) { $msg = First-Line $r.Out }
+    }
+    if ($msg.Length -gt 70) { $msg = $msg.Substring(0, 70) }
+    T-Bad $mvnLabel "FAILED: $msg"
+  }
 }
 
 Write-Host ''
