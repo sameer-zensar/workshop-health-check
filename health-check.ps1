@@ -1,5 +1,5 @@
 # Windows (PowerShell 5.1 or 7) version of health-check.sh.
-#   1. Local python / node / go / java / .NET setups.
+#   1. Local git / python / node / go / java / .NET setups.
 #   2. Registry access through npm, uv, go, dotnet and mvn themselves.
 # Problems are reported, never thrown. Never calls exit (it would close the terminal under irm | iex).
 
@@ -64,6 +64,9 @@ function Check-Tool([string]$Label, [string]$Cmd, [string[]]$Arguments) {
 
 Write-Row 'TOOL' 'RESULT'
 Write-Row '----' '------'
+
+# Git
+Check-Tool 'git' 'git' @('--version')
 
 # Python 3.11+ and uv. The Microsoft Store "python" stub is found but won't run.
 $py = $null
