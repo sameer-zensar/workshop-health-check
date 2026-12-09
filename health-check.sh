@@ -26,6 +26,9 @@ check_tool() {
 printf "%-45s %s\n" "TOOL" "RESULT"
 printf "%-45s %s\n" "----" "------"
 
+# Git
+check_tool "git" git --version
+
 # Python 3.11+ and uv
 py=$(command -v python3 || command -v python)
 if [[ -z "$py" ]]; then
